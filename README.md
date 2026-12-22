@@ -14,22 +14,26 @@ It lets you:
 ## 🚀 Features
 
 ### 1. AI Budget Optimization (`/ai-optimizer`)
-Input:  
-- Company, industry, region  
-- Target audience  
-- Budget & AOV  
+Input: company, industry, region, budget, average order value, brand keywords, and a free-text target audience.
 
-AI Engine:  
-- Located in **`lib/ml-optimizer.ts`**  
-- Allocates spend across Google Ads, Facebook, TikTok, LinkedIn using:  
-  - Industry benchmarks (CPM, CTR, CVR)  
-  - Audience multipliers (Gen Z, B2B, Travelers, etc.)  
+How it works: an LLM handles the judgment, and a deterministic optimizer does the math.
 
-Outputs:  
-- Channel-wise budget allocation  
-- Predicted reach, clicks, conversions  
-- CAC, CTR, ROAS  
-- % improvement vs baseline  
+1. **AI strategy layer** (`lib/ai-strategist.ts`, server-side via `POST /api/optimize`):
+   Claude reads the free-text audience and brand keywords, classifies the audience segment,
+   scores each channel's brand fit (0.7-1.3x), and writes creative angles, quick wins and risks.
+   It uses structured outputs (Zod schema), so the response is always valid JSON.
+2. **Optimizer** (`lib/optimizer-engine.ts`):
+   - Industry benchmarks (CPM, CTR, CVR) per channel, audience CTR multipliers, regional CPM multipliers
+   - **Diminishing returns**: effective spend = S * (1 - e^(-budget/S)) per channel
+   - **Greedy marginal allocation**: a 5% testing floor per channel, then the rest goes in small
+     increments to whichever channel has the best marginal conversions per dollar
+     (optimal for concave response curves; 100% of the budget is always allocated)
+   - Every plan is compared against an even split of the same channels
+3. **Graceful fallback**: with no API key, or if the AI call fails, the optimizer runs with keyword-based
+   audience matching and template insights, so the demo always works.
+
+Outputs: channel allocation (chart and table), expected conversions, ROAS, CAC, and lift vs. an even split,
+per-channel CPA and ROAS, AI creative angles, and the reasoning behind the split.
 
 ---
 
@@ -146,5 +150,14 @@ Client-side session using localStorage.
 # 1. Install dependencies
 npm install
 
-# 2. Run the development server
+# 2. (Optional) enable the AI strategy layer
+cp .env.example .env.local
+# then set ANTHROPIC_API_KEY in .env.local (get a key at https://platform.claude.com)
+
+# 3. Run the development server
 npm run dev
+```
+
+### Deploying on Vercel
+Add `ANTHROPIC_API_KEY` under Project Settings > Environment Variables. The `/api/optimize`
+route runs on the Node.js runtime; without the key, the app falls back to the local engine.

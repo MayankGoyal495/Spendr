@@ -1,12 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { 
+import {
   ArrowLeft,
   Brain,
   DollarSign,
@@ -15,37 +15,44 @@ import {
   Zap,
   BarChart3,
   CheckCircle,
-  Sparkles
+  Sparkles,
+  AlertTriangle,
+  Lightbulb,
+  Cpu,
 } from 'lucide-react'
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts'
-import { allocateSlabs, convertToPieChartData, benchmarks, audienceMultipliers } from '@/lib/ml-budget-allocator'
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts'
+import { optimizeBudget, type OptimizationPlan } from '@/lib/optimizer-engine'
 
-interface AIOptimizationResult {
-  totalBudget: number
-  channelAllocation: Array<{
-    channel: string
-    budget: number
-    percentage: number
-    color: string
-  }>
-  expectedMetrics: {
-    impressions: number
-    clicks: number
-    conversions: number
-    cac: number
-    ctr: number
-    roas: number
-  }
-  improvements: Array<{
-    metric: string
-    improvement: number
-  }>
+interface ChannelInsight {
+  channel: string
+  fit: number
+  reason: string
+  creativeAngle: string
 }
+
+interface Strategy {
+  audienceSegment: string
+  audienceReasoning: string
+  channelFit: ChannelInsight[]
+  summary: string
+  quickWins: string[]
+  risks: string[]
+}
+
+interface OptimizeResponse {
+  plan: OptimizationPlan
+  strategy: Strategy | null
+  engine: { mode: 'ai' | 'local'; model?: string; note?: string }
+}
+
+const money = (n: number) => `$${Math.round(n).toLocaleString()}`
+const signed = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(0)}%`
 
 export default function AIOptimizerPage() {
   const router = useRouter()
   const [isOptimizing, setIsOptimizing] = useState(false)
-  const [optimizationResult, setOptimizationResult] = useState<AIOptimizationResult | null>(null)
+  const [optimizationResult, setOptimizationResult] = useState<OptimizeResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [formData, setFormData] = useState({
     budget: '',
     industry: '',
@@ -85,100 +92,59 @@ export default function AIOptimizerPage() {
     }
 
     setIsOptimizing(true)
-    
-    // Simulate AI optimization process
-    setTimeout(() => {
-      const result = generateMLOptimization(formData)
-      setOptimizationResult(result)
-      setIsOptimizing(false)
-    }, 3000)
-  }
+    setError(null)
 
-  const generateMLOptimization = (data: any): AIOptimizationResult => {
-    const budget = parseFloat(data.budget)
-    const aov = parseFloat(data.aov)
-    
-    // Map industry to ML algorithm format
-    const industryMapping: { [key: string]: keyof typeof benchmarks } = {
-      'Technology': 'B2B_SaaS',
-      'E-commerce': 'Ecommerce',
-      'Healthcare': 'Healthcare',
-      'Travel': 'Travel',
-      'Education': 'Education',
-      'Finance': 'B2B_SaaS',
-      'Retail': 'Ecommerce'
+    const payload = {
+      companyName: formData.companyName,
+      industry: formData.industry,
+      region: formData.region,
+      budget: parseFloat(formData.budget),
+      aov: parseFloat(formData.aov),
+      targetAudience,
+      keywords,
     }
 
-    // Map target audience to ML algorithm format
-    const audienceMapping: { [key: string]: keyof typeof audienceMultipliers } = {
-      'Gen Z (18-26)': 'GenZ',
-      'Millennials (27-42)': 'Millennials',
-      'Business Professionals': 'B2B',
-      'Healthcare Workers': 'Healthcare',
-      'Travel Enthusiasts': 'Travelers'
+    let result: OptimizeResponse
+    try {
+      const res = await fetch('/api/optimize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error || `Request failed (${res.status})`)
+      }
+      result = await res.json()
+    } catch (err) {
+      // Server unreachable (e.g. static export): run the optimizer in the browser.
+      console.warn('Optimize API failed, running locally:', err)
+      if (!(payload.budget > 0) || !(payload.aov > 0)) {
+        setError('Budget and average order value must be positive numbers.')
+        setIsOptimizing(false)
+        return
+      }
+      result = {
+        plan: optimizeBudget(payload),
+        strategy: null,
+        engine: { mode: 'local', note: 'API unreachable, ran in browser' },
+      }
     }
 
-    const mlIndustry = industryMapping[data.industry] || 'Ecommerce'
-    const mlAudience = audienceMapping[targetAudience] || 'Millennials'
-
-    // Run ML allocation algorithm
-    const mlResult = allocateSlabs(budget, mlIndustry, mlAudience, aov)
-    
-    // Convert ML result to pie chart data
-    const pieData = convertToPieChartData(mlResult, budget)
-    
-    // Convert to our expected format
-    const channelAllocation = pieData.map(item => ({
-      channel: item.name,
-      budget: item.value,
-      percentage: item.percentage,
-      color: item.color
-    }))
-
-    // Calculate aggregate metrics from ML results
-    const totalReach = mlResult.ranked.reduce((sum, [, result]) => sum + result.reach, 0)
-    const totalClicks = mlResult.ranked.reduce((sum, [, result]) => sum + result.clicks, 0)
-    const totalConversions = mlResult.ranked.reduce((sum, [, result]) => sum + result.conversions, 0)
-    const totalRevenue = mlResult.ranked.reduce((sum, [, result]) => sum + result.revenue, 0)
-    const avgCAC = totalConversions > 0 ? budget / totalConversions : 0
-    const avgCTR = totalReach > 0 ? (totalClicks / totalReach) * 100 : 0
-    const avgROAS = budget > 0 ? totalRevenue / budget : 0
-
-    const improvements = [
-      { metric: 'Impressions', improvement: Math.round((totalReach - budget * 250) / (budget * 250) * 100) },
-      { metric: 'Clicks', improvement: Math.round((totalClicks - budget * 10) / (budget * 10) * 100) },
-      { metric: 'Conversions', improvement: Math.round((totalConversions - budget * 1.5) / (budget * 1.5) * 100) },
-      { metric: 'ROAS', improvement: Math.round((avgROAS - 1.2) / 1.2 * 100) },
-      { metric: 'CTR', improvement: Math.round((avgCTR - 2.5) / 2.5 * 100) },
-      { metric: 'CAC', improvement: Math.round((avgCAC - 50) / 50 * -100) }
-    ]
-
-    // Save campaign data for channel breakdown
-    const campaignData = {
-      budget: data.budget,
-      companyName: data.companyName,
-      industry: data.industry,
-      region: data.region,
-      targetAudience: targetAudience,
-      keywords: keywords,
+    localStorage.setItem('spendr_campaign_data', JSON.stringify({
+      budget: formData.budget,
+      companyName: formData.companyName,
+      industry: formData.industry,
+      region: formData.region,
+      targetAudience,
+      keywords,
       productDescription: keywords.join(', '),
-      usp: `${data.industry} solutions for ${targetAudience}`
-    }
-    localStorage.setItem('spendr_campaign_data', JSON.stringify(campaignData))
+      usp: `${formData.industry} solutions for ${targetAudience}`,
+    }))
+    localStorage.setItem('spendr_ai_optimization', JSON.stringify(result))
 
-    return {
-      totalBudget: budget,
-      channelAllocation,
-      expectedMetrics: {
-        impressions: Math.round(totalReach),
-        clicks: Math.round(totalClicks),
-        conversions: Math.round(totalConversions),
-        cac: Math.round(avgCAC),
-        ctr: Math.round(avgCTR * 100) / 100,
-        roas: Math.round(avgROAS * 100) / 100
-      },
-      improvements
-    }
+    setOptimizationResult(result)
+    setIsOptimizing(false)
   }
 
   return (
@@ -246,6 +212,7 @@ export default function AIOptimizerPage() {
                       <SelectItem value="real-estate">Real Estate</SelectItem>
                       <SelectItem value="food-beverage">Food & Beverage</SelectItem>
                       <SelectItem value="automotive">Automotive</SelectItem>
+                      <SelectItem value="travel">Travel</SelectItem>
                       <SelectItem value="other">Other</SelectItem>
                     </SelectContent>
                   </Select>
@@ -345,6 +312,8 @@ export default function AIOptimizerPage() {
                   />
                 </div>
 
+                {error && <p className="text-sm text-red-600">{error}</p>}
+
                 <Button 
                   onClick={handleOptimize}
                   disabled={!formData.budget || !formData.industry || !formData.region || !formData.companyName || keywords.length === 0 || !targetAudience || !formData.aov || isOptimizing}
@@ -387,14 +356,14 @@ export default function AIOptimizerPage() {
                     <BarChart3 className="h-5 w-5 text-green-600 mt-1 flex-shrink-0" />
                     <div>
                       <h4 className="font-semibold text-gray-900">Data-Driven Decisions</h4>
-                      <p className="text-sm text-gray-600">Based on millions of successful campaigns and industry benchmarks</p>
+                      <p className="text-sm text-gray-600">Industry CPM, CTR and conversion benchmarks with diminishing returns per channel</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-3">
                     <TrendingUp className="h-5 w-5 text-purple-600 mt-1 flex-shrink-0" />
                     <div>
-                      <h4 className="font-semibold text-gray-900">Proven Results</h4>
-                      <p className="text-sm text-gray-600">Average 60-80% improvement in campaign performance</p>
+                      <h4 className="font-semibold text-gray-900">Measurable Results</h4>
+                      <p className="text-sm text-gray-600">Every plan is compared against an even budget split, so you see the real lift</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-3">
@@ -407,45 +376,49 @@ export default function AIOptimizerPage() {
                 </div>
 
                 <div className="bg-gradient-to-r from-blue-50 to-purple-50 p-4 rounded-lg">
-                  <h4 className="font-semibold text-gray-900 mb-3">Expected Improvements</h4>
-                  <div className="grid grid-cols-2 gap-4 text-sm">
-                    <div className="text-center">
-                      <div className="text-2xl font-bold text-green-600">+60%</div>
-                      <div className="text-gray-600">Impressions</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-2xl font-bold text-blue-600">+75%</div>
-                      <div className="text-gray-600">Clicks</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-2xl font-bold text-purple-600">+90%</div>
-                      <div className="text-gray-600">Conversions</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-2xl font-bold text-orange-600">+80%</div>
-                      <div className="text-gray-600">ROAS</div>
-                    </div>
-                  </div>
+                  <h4 className="font-semibold text-gray-900 mb-3">How it works</h4>
+                  <ol className="list-decimal pl-5 space-y-1 text-sm text-gray-700">
+                    <li>Claude reads your audience and brand keywords, picks the audience segment and scores how well each channel fits your brand.</li>
+                    <li>The optimizer models each channel with industry benchmarks and diminishing returns.</li>
+                    <li>Budget is allocated dollar by dollar to the channel with the best marginal return, so 100% is always spent where it works hardest.</li>
+                  </ol>
                 </div>
               </CardContent>
             </Card>
           </div>
         ) : (
           /* Results Display */
+          (() => {
+            const { plan, strategy, engine } = optimizationResult
+            const insightFor = (channel: string) => strategy?.channelFit.find(c => c.channel === channel)
+            const conv = plan.improvements.find(i => i.metric === 'Conversions')?.value ?? 0
+            const roas = plan.improvements.find(i => i.metric === 'ROAS')?.value ?? 0
+            const cac = plan.improvements.find(i => i.metric === 'CAC')?.value ?? 0
+            return (
           <div className="space-y-8">
             {/* Success Message */}
             <Card className="bg-gradient-to-r from-green-50 to-emerald-50 border-green-200">
               <CardContent className="p-6">
-                <div className="flex items-center gap-4">
-                  <CheckCircle className="h-12 w-12 text-green-600" />
-                  <div>
-                    <h3 className="text-xl font-semibold text-green-900 mb-1">
-                      AI Optimization Complete!
-                    </h3>
-                    <p className="text-green-700">
-                      Your ideal spending structure has been generated with {formData.companyName}'s industry and regional data.
-                    </p>
+                <div className="flex flex-col md:flex-row md:items-center gap-4 justify-between">
+                  <div className="flex items-center gap-4">
+                    <CheckCircle className="h-12 w-12 text-green-600 flex-shrink-0" />
+                    <div>
+                      <h3 className="text-xl font-semibold text-green-900 mb-1">
+                        Optimization complete for {formData.companyName}
+                      </h3>
+                      <p className="text-green-700">
+                        {plan.channels.length} channels for {plan.industry.replace('_', ' ')}, audience segment <strong>{plan.audienceSegment}</strong>.
+                        This plan is projected to deliver {signed(conv)} conversions compared with splitting the budget evenly.
+                      </p>
+                    </div>
                   </div>
+                  <span
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap ${engine.mode === 'ai' ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700'}`}
+                    title={engine.note}
+                  >
+                    <Cpu className="h-4 w-4" />
+                    {engine.mode === 'ai' ? `AI strategy: ${engine.model}` : 'Local engine'}
+                  </span>
                 </div>
               </CardContent>
             </Card>
@@ -458,10 +431,8 @@ export default function AIOptimizerPage() {
                   <DollarSign className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">${optimizationResult.totalBudget.toLocaleString()}</div>
-                  <p className="text-xs text-muted-foreground">
-                    AI-optimized allocation
-                  </p>
+                  <div className="text-2xl font-bold">{money(plan.totals.budget)}</div>
+                  <p className="text-xs text-muted-foreground">100% allocated across {plan.channels.length} channels</p>
                 </CardContent>
               </Card>
 
@@ -471,10 +442,8 @@ export default function AIOptimizerPage() {
                   <TrendingUp className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{optimizationResult.expectedMetrics.roas}x</div>
-                  <p className="text-xs text-muted-foreground">
-                    +80% improvement
-                  </p>
+                  <div className="text-2xl font-bold">{plan.totals.roas.toFixed(2)}x</div>
+                  <p className="text-xs text-muted-foreground">{signed(roas)} vs even split ({plan.baseline.roas.toFixed(2)}x)</p>
                 </CardContent>
               </Card>
 
@@ -484,10 +453,8 @@ export default function AIOptimizerPage() {
                   <Target className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{optimizationResult.expectedMetrics.conversions.toLocaleString()}</div>
-                  <p className="text-xs text-muted-foreground">
-                    +90% improvement
-                  </p>
+                  <div className="text-2xl font-bold">{Math.round(plan.totals.conversions).toLocaleString()}</div>
+                  <p className="text-xs text-muted-foreground">{signed(conv)} vs even split ({Math.round(plan.baseline.conversions).toLocaleString()})</p>
                 </CardContent>
               </Card>
 
@@ -497,10 +464,8 @@ export default function AIOptimizerPage() {
                   <BarChart3 className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">${optimizationResult.expectedMetrics.cac}</div>
-                  <p className="text-xs text-muted-foreground">
-                    Optimized cost
-                  </p>
+                  <div className="text-2xl font-bold">{money(plan.totals.cac)}</div>
+                  <p className="text-xs text-muted-foreground">{cac.toFixed(0)}% lower than even split ({money(plan.baseline.cac)})</p>
                 </CardContent>
               </Card>
             </div>
@@ -522,70 +487,24 @@ export default function AIOptimizerPage() {
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie
-                          data={[
-                            {
-                              id: 'facebook',
-                              name: 'Paid Social Facebook',
-                              percentage: 35,
-                              budget: 35000,
-                              color: '#3B82F6'
-                            },
-                            {
-                              id: 'google',
-                              name: 'Google Ads',
-                              percentage: 25,
-                              budget: 25000,
-                              color: '#10B981'
-                            },
-                            {
-                              id: 'display',
-                              name: 'Display Advertising',
-                              percentage: 20,
-                              budget: 20000,
-                              color: '#F59E0B'
-                            },
-                            {
-                              id: 'affiliate',
-                              name: 'Affiliate Marketing',
-                              percentage: 12,
-                              budget: 12000,
-                              color: '#EF4444'
-                            },
-                            {
-                              id: 'email',
-                              name: 'Email Marketing',
-                              percentage: 8,
-                              budget: 8000,
-                              color: '#8B5CF6'
-                            }
-                          ]}
+                          data={plan.channels}
                           cx="50%"
                           cy="50%"
                           labelLine={false}
-                          label={({ name, percentage }) => `${name} ${percentage}%`}
-                          outerRadius={120}
-                          fill="#8884d8"
-                          dataKey="percentage"
+                          label={({ label, share }) => (share >= 4 ? `${label} ${share.toFixed(0)}%` : '')}
+                          outerRadius={95}
+                          dataKey="budget"
+                          nameKey="label"
                           onClick={() => router.push('/ai-optimizer/channel-breakdown')}
                         >
-                          {[
-                            { color: '#3B82F6' },
-                            { color: '#10B981' },
-                            { color: '#F59E0B' },
-                            { color: '#EF4444' },
-                            { color: '#8B5CF6' }
-                          ].map((entry, index) => (
-                            <Cell 
-                              key={`cell-${index}`} 
-                              fill={entry.color}
-                              style={{ cursor: 'pointer' }}
-                            />
+                          {plan.channels.map((c) => (
+                            <Cell key={c.channel} fill={c.color} style={{ cursor: 'pointer' }} />
                           ))}
                         </Pie>
-                        <Tooltip 
-                          formatter={(value: number, name: string, props: any) => [
-                            `${value}% ($${props.payload.budget.toLocaleString()})`, 
-                            'Budget'
+                        <Tooltip
+                          formatter={(value: number, _name: string, props: any) => [
+                            `${money(value)} (${props.payload.share.toFixed(1)}%)`,
+                            props.payload.label,
                           ]}
                         />
                       </PieChart>
@@ -601,78 +520,123 @@ export default function AIOptimizerPage() {
                     Budget Summary
                   </CardTitle>
                   <CardDescription>
-                    Total budget: $100,000
+                    Total budget: {money(plan.totals.budget)} · AOV {money(plan.aov)}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="space-y-4">
-                    {[
-                      {
-                        id: 'facebook',
-                        name: 'Paid Social Facebook',
-                        percentage: 35,
-                        budget: 35000,
-                        color: '#3B82F6'
-                      },
-                      {
-                        id: 'google',
-                        name: 'Google Ads',
-                        percentage: 25,
-                        budget: 25000,
-                        color: '#10B981'
-                      },
-                      {
-                        id: 'display',
-                        name: 'Display Advertising',
-                        percentage: 20,
-                        budget: 20000,
-                        color: '#F59E0B'
-                      },
-                      {
-                        id: 'affiliate',
-                        name: 'Affiliate Marketing',
-                        percentage: 12,
-                        budget: 12000,
-                        color: '#EF4444'
-                      },
-                      {
-                        id: 'email',
-                        name: 'Email Marketing',
-                        percentage: 8,
-                        budget: 8000,
-                        color: '#8B5CF6'
-                      }
-                    ].map((channel) => (
-                      <div key={channel.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                        <div className="flex items-center gap-3">
-                          <div 
-                            className="w-4 h-4 rounded"
-                            style={{ backgroundColor: channel.color }}
-                          />
-                          <span className="font-medium">{channel.name}</span>
+                  <div className="space-y-3">
+                    {plan.channels.map((c) => {
+                      const insight = insightFor(c.channel)
+                      return (
+                        <div key={c.channel} className="p-3 bg-gray-50 rounded-lg">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <div className="w-4 h-4 rounded" style={{ backgroundColor: c.color }} />
+                              <span className="font-medium">{c.label}</span>
+                              {insight && Math.abs(insight.fit - 1) >= 0.05 && (
+                                <span className={`text-xs px-2 py-0.5 rounded-full ${insight.fit > 1 ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>
+                                  AI fit {insight.fit > 1 ? '+' : ''}{Math.round((insight.fit - 1) * 100)}%
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-right">
+                              <div className="font-bold">{money(c.budget)}</div>
+                              <div className="text-sm text-gray-600">{c.share.toFixed(1)}%</div>
+                            </div>
+                          </div>
+                          <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-gray-600">
+                            <span>{Math.round(c.conversions).toLocaleString()} conv.</span>
+                            <span>CPA {money(c.cpa)}</span>
+                            <span>ROAS {c.roas.toFixed(2)}x</span>
+                          </div>
+                          {insight?.creativeAngle && (
+                            <p className="mt-2 text-xs text-gray-700"><span className="font-semibold">Creative angle:</span> {insight.creativeAngle}</p>
+                          )}
                         </div>
-                        <div className="text-right">
-                          <div className="font-bold">${channel.budget.toLocaleString()}</div>
-                          <div className="text-sm text-gray-600">{channel.percentage}%</div>
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </CardContent>
               </Card>
             </div>
 
+            {/* Strategy */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+              <Card className="lg:col-span-2">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Sparkles className="h-5 w-5 text-purple-600" />
+                    {engine.mode === 'ai' ? 'AI Strategy' : 'Strategy'}
+                  </CardTitle>
+                  <CardDescription>
+                    {engine.mode === 'ai'
+                      ? 'Claude judged the audience and brand fit; the optimizer did the math.'
+                      : 'Generated by the local engine. Add an ANTHROPIC_API_KEY for AI-written strategy.'}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {strategy?.summary && <p className="text-gray-800">{strategy.summary}</p>}
+                  {strategy?.audienceReasoning && (
+                    <p className="text-sm text-gray-600"><span className="font-semibold">Audience ({strategy.audienceSegment}):</span> {strategy.audienceReasoning}</p>
+                  )}
+                  <div>
+                    <h4 className="font-semibold text-gray-900 mb-2">Why this split</h4>
+                    <ul className="list-disc pl-5 space-y-1 text-sm text-gray-700">
+                      {plan.explanations.map((e, i) => <li key={i}>{e}</li>)}
+                    </ul>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Lightbulb className="h-5 w-5 text-yellow-500" />
+                    Next Steps
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {strategy && (
+                    <>
+                      <div>
+                        <h4 className="font-semibold text-gray-900 mb-2">Quick wins</h4>
+                        <ul className="list-disc pl-5 space-y-1 text-sm text-gray-700">
+                          {strategy.quickWins.map((w, i) => <li key={i}>{w}</li>)}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4 className="font-semibold text-gray-900 mb-2 flex items-center gap-1">
+                          <AlertTriangle className="h-4 w-4 text-orange-500" /> Watch out for
+                        </h4>
+                        <ul className="list-disc pl-5 space-y-1 text-sm text-gray-700">
+                          {strategy.risks.map((r, i) => <li key={i}>{r}</li>)}
+                        </ul>
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
             {/* Action Buttons */}
-            <div className="flex justify-center gap-4">
-              <Button 
-                size="lg" 
+            <div className="flex flex-wrap justify-center gap-4">
+              <Button
+                size="lg"
+                variant="outline"
+                onClick={() => setOptimizationResult(null)}
+                className="px-8"
+              >
+                Edit Inputs
+              </Button>
+              <Button
+                size="lg"
                 onClick={() => router.push('/campaign-setup')}
                 className="px-8"
               >
                 Compare with Manual Strategy
               </Button>
-              <Button 
-                size="lg" 
+              <Button
+                size="lg"
                 variant="outline"
                 onClick={() => router.push('/simulate')}
                 className="px-8"
@@ -681,6 +645,8 @@ export default function AIOptimizerPage() {
               </Button>
             </div>
           </div>
+            )
+          })()
         )}
       </div>
     </div>
