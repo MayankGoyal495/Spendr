@@ -3,10 +3,10 @@
 //
 // Start the app first (npm run dev), then in another terminal:
 //   npm run smoke
-// Against another URL:
+// It finds $pendr on ports 3000-3005 by itself. To point it somewhere specific:
 //   SMOKE_URL=http://localhost:3124 npm run smoke
 
-const BASE = process.env.SMOKE_URL || 'http://localhost:3000'
+let BASE = process.env.SMOKE_URL || 'http://localhost:3000'
 
 const CASES = [
   {
@@ -131,11 +131,45 @@ async function runBadInput() {
   check(status === 400, `rejected with 400 (got ${status})`)
 }
 
-try {
-  await fetch(BASE, { method: 'HEAD' })
-} catch {
-  console.error(`Cannot reach ${BASE}. Start the app first: npm run dev`)
-  process.exit(2)
+// Next.js moves to 3001, 3002, ... when 3000 is taken by another app, so find the
+// port that is actually serving $pendr instead of assuming 3000.
+async function pageTitle(url) {
+  try {
+    const html = await (await fetch(url, { signal: AbortSignal.timeout(15000) })).text()
+    return html.match(/<title>([^<]*)<\/title>/)?.[1] ?? '(no title)'
+  } catch {
+    return null
+  }
+}
+const isSpendr = (title) => Boolean(title && title.includes('pendr'))
+
+if (process.env.SMOKE_URL) {
+  const title = await pageTitle(BASE)
+  if (title === null) {
+    console.error(`Cannot reach ${BASE}. Start the app first: npm run dev`)
+    process.exit(2)
+  }
+  if (!isSpendr(title)) {
+    console.error(`${BASE} is serving a different app ("${title}"), not $pendr.`)
+    process.exit(2)
+  }
+} else {
+  const found = []
+  for (let port = 3000; port <= 3005; port++) {
+    const url = `http://localhost:${port}`
+    const title = await pageTitle(url)
+    if (isSpendr(title)) {
+      BASE = url
+      found.length = 0
+      break
+    }
+    if (title !== null) found.push(`${url} ("${title}")`)
+  }
+  if (!isSpendr(await pageTitle(BASE))) {
+    console.error('Could not find $pendr running on ports 3000-3005. Start it first: npm run dev')
+    if (found.length) console.error(`Other apps found: ${found.join(', ')}`)
+    process.exit(2)
+  }
 }
 
 console.log(`$pendr optimizer smoke test against ${BASE}`)

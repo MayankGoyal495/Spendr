@@ -171,7 +171,7 @@ With the app running (`npm run dev`), in a second terminal:
 npm run smoke
 ```
 
-It sends 3 companies (B2B SaaS, Gen Z skincare, a dermatology clinic) plus one invalid request
+It finds the app on ports 3000-3005 by itself, then sends 3 companies (B2B SaaS, Gen Z skincare, a dermatology clinic) plus one invalid request
 to `/api/optimize` and checks that:
 - 100% of the budget is allocated, and every channel keeps a 5% testing floor
 - industry and audience are mapped correctly
@@ -183,7 +183,8 @@ With an API key set, Claude chooses the audience segment and channel fit, so seg
 channel-order checks become warnings instead of failures.
 
 ### Demo walkthrough
-1. Open http://localhost:3000, sign in with any email and password, and go to **AI Optimizer**.
+1. Open the URL `npm run dev` prints (http://localhost:3000, or 3001 if another app already uses 3000),
+   sign in with any email and password, and go to **AI Optimizer**.
 2. Enter:
 
    | Field | Value |
