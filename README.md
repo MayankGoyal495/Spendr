@@ -161,3 +161,44 @@ npm run dev
 ### Deploying on Vercel
 Add `ANTHROPIC_API_KEY` under Project Settings > Environment Variables. The `/api/optimize`
 route runs on the Node.js runtime; without the key, the app falls back to the local engine.
+
+## ✅ Testing
+
+### Smoke test
+With the app running (`npm run dev`), in a second terminal:
+
+```bash
+npm run smoke
+```
+
+It sends 3 companies (B2B SaaS, Gen Z skincare, a dermatology clinic) plus one invalid request
+to `/api/optimize` and checks that:
+- 100% of the budget is allocated, and every channel keeps a 5% testing floor
+- industry and audience are mapped correctly
+- the plan beats an even budget split
+- marginal return per dollar is equal across the main channels (the sign of an optimal split)
+- bad input is rejected with HTTP 400
+
+With an API key set, Claude chooses the audience segment and channel fit, so segment and
+channel-order checks become warnings instead of failures.
+
+### Demo walkthrough
+1. Open http://localhost:3000, sign in with any email and password, and go to **AI Optimizer**.
+2. Enter:
+
+   | Field | Value |
+   |---|---|
+   | Company Name | GlowLab Skincare |
+   | Industry | Retail |
+   | Target Region | North America |
+   | Total Marketing Budget | 25000 |
+   | Average Order Value | 45 |
+   | Keywords | `vegan`, `clean beauty` (press Enter after each) |
+   | Target Audience | Gen Z college students who care about sustainability |
+
+3. Click **Get AI Optimization**. Expected on the local engine (no API key):
+   - Google Ads ~61%, TikTok ~23%, Instagram, YouTube and Facebook ~5% each
+   - ~1,116 conversions vs ~863 for an even split (**+29%**), ROAS ~2.01x, CAC ~$22
+   - Audience segment **GenZ**, which is why TikTok gets the second-largest share
+4. Click **Edit Inputs**, change the audience to `busy parents`, and run it again: TikTok's share
+   drops and Facebook's rises, because the audience changed.
